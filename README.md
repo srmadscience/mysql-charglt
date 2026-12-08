@@ -80,10 +80,53 @@ DB_PORT=3306 mvn test
 
 ## Sample results
 
+Latencies are measured from when a request is created, so they include time spent waiting in a worker's
+queue (up to 10 requests deep), not just the database call.
+
+### AWS: RDS for MySQL
+
+200,000 users, target 100 tpms, 60 second runs, December 2026. RDS for MySQL 8.4.13 on db.r7g.2xlarge
+(8 vCPU, 64 GB), single-AZ, 400 GB gp3, default parameter group (`innodb_flush_log_at_trx_commit=1`,
+`sync_binlog=1`, binlog on). The client was a c7g.2xlarge in the same availability zone (us-east-1a).
+
+`ChargingDemoTransactions`:
+
+| Workers | TPS | Median | 95th percentile | 99th percentile |
+|---:|---:|---:|---:|---:|
+| 1 | ~170 | 67ms | 80ms | 91ms |
+| 4 | ~490 | 54ms | 97ms | 104ms |
+| 8 | ~680 | 53ms | 128ms | 138ms |
+| 16 | ~1,200 | 48ms | 137ms | 153ms |
+| 32 | ~2,000 | 45ms | 142ms | 166ms |
+| 64 | ~3,200 | 50ms | 153ms | 194ms |
+| 128 | ~4,700 | 58ms | 177ms | 239ms |
+| 256 | ~6,100 | 76ms | 232ms | 324ms |
+| 512 | ~7,200 | 122ms | 367ms | 505ms |
+
+`ChargingDemoKVStore` (latency of the lock call):
+
+| Workers | TPS | Median | 95th percentile | 99th percentile |
+|---:|---:|---:|---:|---:|
+| 8 | ~870 | 43ms | 101ms | 110ms |
+| 16 | ~1,400 | 40ms | 115ms | 128ms |
+| 32 | ~2,200 | 38ms | 124ms | 147ms |
+| 64 | ~3,700 | 42ms | 127ms | 165ms |
+
+`CreateChargingDemoData` loads about 190 users per second, one call at a time.
+
+Each call takes about 5-6ms, because every commit waits for two synchronous flushes to EBS in turn (the
+InnoDB redo log, then the binlog). So throughput comes from concurrency: more workers let MySQL group more
+commits into each flush. The storage wasn't the limit: it never went above about 1,600 write IOPS against
+a 12,000 IOPS baseline, at about 1ms per write. At 512 workers, database CPU reached about 70% and
+throughput was levelling off, so ~7,000 TPS is close to the peak for this instance size with full
+durability. None of the runs needed a deadlock retry or had a failed call.
+
+### Laptop: Docker Desktop
+
 200,000 users, target 100 tpms, 30 second runs. One MySQL 8.4 container (default settings, `innodb_flush_log_at_trx_commit=1`)
 in Docker Desktop on an 8 core Apple M2, with the client on the same machine.
 
-`ChargingDemoTransactions` (one `ReportQuotaUsage` call per transaction):
+`ChargingDemoTransactions`:
 
 | Workers | TPS | Median | 95th percentile | 99th percentile |
 |---:|---:|---:|---:|---:|
@@ -94,7 +137,7 @@ in Docker Desktop on an 8 core Apple M2, with the client on the same machine.
 | 32 | ~9,300 | 9ms | 30ms | 43ms |
 | 64 | ~9,200 | 16ms | 52ms | 71ms |
 
-`ChargingDemoKVStore` (lock, then update, 100 byte JSON, 50% delta updates):
+`ChargingDemoKVStore` (latency of the lock call):
 
 | Workers | TPS | Median | 95th percentile | 99th percentile |
 |---:|---:|---:|---:|---:|
@@ -104,8 +147,16 @@ in Docker Desktop on an 8 core Apple M2, with the client on the same machine.
 
 `CreateChargingDemoData` loads about 1,000 users per second, one call at a time.
 
-Throughput tops out at around 32 workers; past that, extra workers only add queueing latency. None of the
-runs needed a deadlock retry. All of them exit with status 1, because 100 tpms is more than one laptop can do.
+Throughput tops out at around 32 workers; past that, extra workers only add queueing latency. Docker
+Desktop's virtual disk doesn't make commits wait for a real flush, which is why single calls are so much
+faster here than on RDS. None of the runs needed a deadlock retry.
+
+### Notes
+
+`ChargingDemoTransactions` makes one `ReportQuotaUsage` call per transaction. `ChargingDemoKVStore` locks a
+user, then updates them on a later visit, with a 100 byte JSON payload and 50% delta updates.
+
+All of these runs exit with status 1, because the 100 tpms target is more than either setup can do.
 
 ## Differences from s2-charglt
 
@@ -126,7 +177,6 @@ runs needed a deadlock retry. All of them exit with status 1, because 100 tpms i
 ## TODO
 
 * I have yet to implement [ShowCurrentAllocations__promBL](https://github.com/srmadscience/voltdb-charglt/blob/master/ddl/create_db.sql#L144), which is used for running totals.
-* This runs either using a single thread doing sync calls, or with multiple worker threads. I have yet to do scaled test of the latter.
 
 ## Status
 
