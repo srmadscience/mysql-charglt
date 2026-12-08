@@ -4,7 +4,11 @@ USE charglt;
 -- MySQL port of the SingleStore charglt procedures.
 --
 -- Every procedure that changes data:
---   * runs in its own transaction (START TRANSACTION ... COMMIT)
+--   * runs in its own READ COMMITTED transaction (START TRANSACTION ... COMMIT).
+--     Under the default REPEATABLE READ, the range deletes and the delete-then-insert
+--     on user_usage_table take gap locks that reach neighbouring users and deadlock
+--     concurrent sessions. The FOR UPDATE lock on the user row already serializes
+--     each user's work, so READ COMMITTED is enough.
 --   * locks the user_table row first with SELECT ... FOR UPDATE, so all work for
 --     one user is serialized
 --   * rolls back and re-raises on any SQL error
@@ -72,6 +76,7 @@ BEGIN
   DECLARE CONTINUE HANDLER FOR NOT FOUND BEGIN END;
   DECLARE EXIT HANDLER FOR SQLEXCEPTION BEGIN ROLLBACK; RESIGNAL; END;
 --
+  SET TRANSACTION ISOLATION LEVEL READ COMMITTED;
   START TRANSACTION;
 --
   SELECT userid, user_softlock_expiry, user_softlock_sessionid
@@ -133,6 +138,7 @@ BEGIN
   DECLARE CONTINUE HANDLER FOR NOT FOUND BEGIN END;
   DECLARE EXIT HANDLER FOR SQLEXCEPTION BEGIN ROLLBACK; RESIGNAL; END;
 --
+  SET TRANSACTION ISOLATION LEVEL READ COMMITTED;
   START TRANSACTION;
 --
   SELECT userid, user_softlock_expiry, user_softlock_sessionid
@@ -204,6 +210,7 @@ BEGIN
   DECLARE CONTINUE HANDLER FOR NOT FOUND BEGIN END;
   DECLARE EXIT HANDLER FOR SQLEXCEPTION BEGIN ROLLBACK; RESIGNAL; END;
 --
+  SET TRANSACTION ISOLATION LEVEL READ COMMITTED;
   START TRANSACTION;
 --
   SELECT user_txn_id INTO l_found_txn_id
@@ -256,6 +263,7 @@ MODIFIES SQL DATA
 BEGIN
   DECLARE EXIT HANDLER FOR SQLEXCEPTION BEGIN ROLLBACK; RESIGNAL; END;
 --
+  SET TRANSACTION ISOLATION LEVEL READ COMMITTED;
   START TRANSACTION;
   DELETE FROM user_table WHERE userid = p_userid;
   DELETE FROM user_usage_table WHERE userid = p_userid;
@@ -282,6 +290,7 @@ BEGIN
   DECLARE CONTINUE HANDLER FOR NOT FOUND BEGIN END;
   DECLARE EXIT HANDLER FOR SQLEXCEPTION BEGIN ROLLBACK; RESIGNAL; END;
 --
+  SET TRANSACTION ISOLATION LEVEL READ COMMITTED;
   START TRANSACTION;
 --
   SET l_amount_spent = p_units_used * -1;
@@ -400,6 +409,7 @@ BEGIN
   DECLARE CONTINUE HANDLER FOR NOT FOUND BEGIN END;
   DECLARE EXIT HANDLER FOR SQLEXCEPTION BEGIN ROLLBACK; RESIGNAL; END;
 --
+  SET TRANSACTION ISOLATION LEVEL READ COMMITTED;
   START TRANSACTION;
 --
   SELECT userid INTO l_found_userid

@@ -78,10 +78,45 @@ These environment variables override the command line arguments:
 DB_PORT=3306 mvn test
 ```
 
+## Sample results
+
+200,000 users, target 100 tpms, 30 second runs. One MySQL 8.4 container (default settings, `innodb_flush_log_at_trx_commit=1`)
+in Docker Desktop on an 8 core Apple M2, with the client on the same machine.
+
+`ChargingDemoTransactions` (one `ReportQuotaUsage` call per transaction):
+
+| Workers | TPS | Median | 95th percentile | 99th percentile |
+|---:|---:|---:|---:|---:|
+| 1 | ~2,700 | 4ms | 5ms | 7ms |
+| 4 | ~5,800 | 4ms | 9ms | 14ms |
+| 8 | ~7,300 | 4ms | 13ms | 17ms |
+| 16 | ~8,900 | 6ms | 18ms | 26ms |
+| 32 | ~9,300 | 9ms | 30ms | 43ms |
+| 64 | ~9,200 | 16ms | 52ms | 71ms |
+
+`ChargingDemoKVStore` (lock, then update, 100 byte JSON, 50% delta updates):
+
+| Workers | TPS | Median | 95th percentile | 99th percentile |
+|---:|---:|---:|---:|---:|
+| 8 | ~7,200 | 4ms | 13ms | 18ms |
+| 16 | ~6,600 | 8ms | 24ms | 30ms |
+| 32 | ~6,500 | 8ms | 38ms | 62ms |
+
+`CreateChargingDemoData` loads about 1,000 users per second, one call at a time.
+
+Throughput tops out at around 32 workers; past that, extra workers only add queueing latency. None of the
+runs needed a deadlock retry. All of them exit with status 1, because 100 tpms is more than one laptop can do.
+
 ## Differences from s2-charglt
 
 * The procedures lock the user's row with `SELECT ... FOR UPDATE` before checking it, so two
   sessions can't both act on the same user at once.
+* The procedures run at READ COMMITTED. Under MySQL's default REPEATABLE READ, gap locks from the range
+  deletes deadlock sessions working on different users. Workers retry a call up to 3 times if it is picked
+  as a deadlock victim, and log and count any other failure instead of dying.
+* Requests are spread across workers by user id. s2-charglt sent every request to the same worker.
+* The key-value benchmark marks a user's request as finished when it completes. Previously a user stayed
+  "in flight" forever after their first lock, so almost no updates were done.
 * `user_json_cardid` is a stored generated `BIGINT` column, extracted from
   `user_json_object.loyaltySchemeNumber` and indexed.
 * MySQL can't write to Kafka from SQL, so `SendToKafka` is a stub that does nothing and there is no

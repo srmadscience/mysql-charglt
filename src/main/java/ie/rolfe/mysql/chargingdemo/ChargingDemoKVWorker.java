@@ -77,11 +77,21 @@ public class ChargingDemoKVWorker extends BaseChargingDemo implements Runnable, 
                 if (request != null) {
 
                     shc.reportLatency(BaseChargingDemo.QUEUE_LAG, request.createMS, "Time spent in request queue", 10000);
-                    doKVtransaction(request.userCount, request.jsonsize, request.deltaProportion, request.userState, request.oursession, getAndLock
-                            , request.startMs, r, updateLockedUser, request.gson);
+                    try {
+                        runWithDeadlockRetry(() -> doKVtransaction(request.userCount, request.jsonsize, request.deltaProportion, request.userState, request.oursession, getAndLock
+                                , request.startMs, r, updateLockedUser, request.gson));
+                    } catch (SQLException e) {
+                        // Don't let one failed call kill the worker - the main thread would then block forever.
+                        // The soft lock in the database expires by itself.
+                        shc.incCounter("SQL_ERROR");
+                        workerMsg("KV transaction failed: " + e.getMessage());
+                        request.userState[request.oursession].setStatus(UserKVState.STATUS_UNLOCKED);
+                    } finally {
+                        request.userState[request.oursession].endTran();
+                    }
                 }
 
-            } catch (Exception e) {
+            } catch (InterruptedException e) {
                 throw new RuntimeException(e);
             }
 
