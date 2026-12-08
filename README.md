@@ -9,6 +9,7 @@ Far more documentation is available at the link above.
 
 * [aerospike-charglt](https://github.com/srmadscience/aerospike-charglt)
 * [lakebase-charglt](https://github.com/srmadscience/lakebase-charglt)
+* [mariadb-charglt](https://github.com/srmadscience/mariadb-charglt)
 * [mongodb-charglt](https://github.com/srmadscience/mongodb-charglt)
 * [oracle-charglt](https://github.com/srmadscience/oracle-charglt)
 * [postgres-charglt](https://github.com/srmadscience/postgres-charglt)
