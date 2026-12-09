@@ -813,6 +813,8 @@ public abstract class BaseChargingDemo {
             addCredit.setLong(2, extraCredit);
             addCredit.setString(3, "AddCreditOnShortage_" + pid + "_" + txId + "_" + System.currentTimeMillis());
             addCredit.execute();
+            // AddCredit doesn't change reservations
+            updateUserBalance(users[randomuser], addCredit, randomuser, false);
             shc.reportLatency(BaseChargingDemo.ADD_CREDIT, startMs, "ADD_CREDIT", 2000);
 
         } else {
@@ -828,10 +830,59 @@ public abstract class BaseChargingDemo {
             reportUsage.setLong(4, randomuser);
             reportUsage.setString(5, "ReportQuotaUsage_" + pid + "_" + txId + "_" + System.currentTimeMillis());
             reportUsage.execute();
+            updateUserBalance(users[randomuser], reportUsage, randomuser, true);
             shc.reportLatency(BaseChargingDemo.REPORT_QUOTA_USAGE, startMs, "REPORT_QUOTA_USAGE", 2000);
         }
 
         users[randomuser].endTran();
+    }
+
+    /**
+     * AddCredit and ReportQuotaUsage return the user's row, then their reservations, then a status.
+     * Copy what they can still spend (balance minus every reservation) and, if asked, what this
+     * session has reserved into our view of the user. The next transaction for them uses these to
+     * decide whether to add credit and how much usage to report.
+     *
+     * @param user
+     * @param statement     AddCredit or ReportQuotaUsage, just executed
+     * @param sessionId     the session we're reporting usage for
+     * @param updateReserved false for AddCredit, which doesn't change reservations
+     * @throws SQLException
+     */
+    static void updateUserBalance(UserTransactionState user, CallableStatement statement, long sessionId,
+                                  boolean updateReserved) throws SQLException {
+        Long balance = null;
+        long allReserved = 0;
+        long reservedBySession = 0;
+
+        try (ResultSet userRow = statement.getResultSet()) {
+            if (userRow != null && userRow.next()) {
+                balance = userRow.getLong("user_balance");
+            }
+        }
+
+        if (balance == null) {
+            // No such user
+            return;
+        }
+
+        if (statement.getMoreResults()) {
+            try (ResultSet usage = statement.getResultSet()) {
+                while (usage.next()) {
+                    final long allocated = usage.getLong("allocated_amount");
+                    allReserved += allocated;
+                    if (usage.getLong("sessionid") == sessionId) {
+                        reservedBySession = allocated;
+                    }
+                }
+            }
+        }
+
+        user.spendableBalance = balance - allReserved;
+
+        if (updateReserved) {
+            user.currentlyReserved = reservedBySession;
+        }
     }
 
     /**
