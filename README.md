@@ -72,12 +72,15 @@ These environment variables override the command line arguments:
 
 ### Tests
 
-`DDLTest` calls each stored procedure and checks its status codes. It needs a loaded
-`charglt` database and connects to `127.0.0.1` as `root`/`charglt` unless the variables above are set:
+`DDLTest` calls each stored procedure and checks its status codes. It needs the `charglt` schema and
+connects to `127.0.0.1` as `root`/`charglt` unless the variables above are set:
 
 ```
 DB_PORT=3306 mvn test
 ```
+
+**`DDLTest` deletes every row in `user_table`, `user_usage_table` and `user_recent_transactions`**, so
+reload users with `CreateChargingDemoData` after running it.
 
 ## Sample results
 
@@ -166,9 +169,6 @@ All of these runs exit with status 1, because the 100 tpms target is more than e
 * The procedures run at READ COMMITTED. Under MySQL's default REPEATABLE READ, gap locks from the range
   deletes deadlock sessions working on different users. Workers retry a call up to 3 times if it is picked
   as a deadlock victim, and log and count any other failure instead of dying.
-* Requests are spread across workers by user id. s2-charglt sent every request to the same worker.
-* The key-value benchmark marks a user's request as finished when it completes. Previously a user stayed
-  "in flight" forever after their first lock, so almost no updates were done.
 * `user_json_cardid` is a stored generated `BIGINT` column, extracted from
   `user_json_object.loyaltySchemeNumber` and indexed.
 * MySQL can't write to Kafka from SQL, so `SendToKafka` is a stub that does nothing and there is no
